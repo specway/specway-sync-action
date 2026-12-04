@@ -1,5 +1,5 @@
 name: Specway docs
-description: Check pull requests for breaking API changes and publish your OpenAPI spec to Specway docs.
+description: Check pull requests for breaking API changes and publish your OpenAPI spec, guides and changelog to Specway docs.
 author: Specway
 branding:
   icon: book-open
@@ -10,6 +10,19 @@ inputs:
     description: >-
       Path to your OpenAPI file. On a pull request it is checked against the published docs
       and the changes are posted as a comment; on any other event it is published.
+    required: false
+    default: ""
+  guides:
+    description: >-
+      A folder of Markdown/MDX to publish as the API's guides (each subfolder becomes a
+      section). Published on push; checked on pull requests. Guides from the repo are
+      read-only in the Specway editor.
+    required: false
+    default: ""
+  changelog:
+    description: >-
+      A CHANGELOG.md (each "## version" is a post), or a folder with one file per post,
+      published as changelog posts.
     required: false
     default: ""
   token:
@@ -76,6 +89,8 @@ runs:
       shell: bash
       env:
         SPEC: ${{ inputs.spec }}
+        GUIDES: ${{ inputs.guides }}
+        CHANGELOG: ${{ inputs.changelog }}
         SPECWAY_TOKEN: ${{ inputs.token }}
         API: ${{ inputs.api }}
         MODE: ${{ inputs.mode }}
