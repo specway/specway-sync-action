@@ -1,42 +1,83 @@
-# Specway docs sync
+# Specway docs
 
-Updates your [Specway](https://specway.com) API docs from your OpenAPI spec after every deploy. New endpoints are added, changed ones are updated, and removed ones come off the docs. Readers keep their links to everything that did not change.
+Checks pull requests for breaking API changes and publishes your OpenAPI spec to [Specway](https://specway.com) docs.
+
+On a pull request it compares your spec with the published docs and posts one comment (updated on every push) listing what changed, with breaking changes first: removed endpoints or fields, new required parameters, changed types, response fields that may go missing. On a merge it publishes the spec, writes a changelog entry and alerts your Slack or Discord.
 
 ## Setup
 
-1. In Specway, open the API and click **Set up** next to Sync on push. Copy the deploy hook URL.
-2. In GitHub, add it as a repository secret named `SPECWAY_SYNC_URL` (Settings, then Secrets and variables, then Actions).
-3. Add a step after your deploy:
+1. In Specway, go to Settings, then Team, then **CLI keys**, and create a key.
+2. In GitHub, add it as a repository secret named `SPECWAY_TOKEN` (Settings, then Secrets and variables, then Actions).
+3. Add a workflow:
 
 ```yaml
-- name: Update API docs
-  uses: modlific/specway-sync-action@v1
+name: API docs
+on:
+  pull_request:
+    paths: [openapi.yaml]
+  push:
+    branches: [main]
+    paths: [openapi.yaml]
+
+permissions:
+  contents: read
+  pull-requests: write   # for the comment
+
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: modlific/specway-sync-action@v2
+        with:
+          spec: openapi.yaml
+          token: ${{ secrets.SPECWAY_TOKEN }}
+```
+
+The comment looks like this:
+
+> ### Specway: Pets API
+>
+> **1 breaking** · 0 added · 1 changed · 0 removed
+>
+> #### Breaking
+>
+> - `GET /pets`: New required query param `status`
+
+## Inputs
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `spec` | | Path to your OpenAPI file |
+| `token` | | Specway workspace key. Keep it in a secret |
+| `api` | | Which API (its slug), when the workspace has more than one |
+| `mode` | `auto` | `auto` checks on pull requests and publishes otherwise; or `check`, `push` |
+| `comment` | `true` | Post the check as a pull request comment |
+| `fail-on-breaking` | `false` | Fail the check when there is a breaking change |
+| `refuse-breaking` | `false` | On push, publish nothing and fail when there is a breaking change |
+| `fail-on-error` | `true` | Set to `false` to warn instead of failing when Specway can't be reached |
+| `cli-version` | `1` | Version of the `specway` npm package to run |
+| `github-token` | `github.token` | Token used to write the comment |
+
+## Outputs
+
+`added`, `changed`, `removed` and `breaking`: endpoint counts (for a check, what publishing would do). They also appear in the job summary.
+
+## Several APIs
+
+Add one step per API, each with its own `spec` and `api`.
+
+## v1: deploy hook
+
+If your spec is served at a URL that Specway imported from, v1 still works: it calls the API's deploy hook and Specway re-reads the URL.
+
+```yaml
+- uses: modlific/specway-sync-action@v2
   with:
     sync-url: ${{ secrets.SPECWAY_SYNC_URL }}
 ```
 
-The spec is read from the URL the API was imported from, so deploy first and sync after.
-
-## Inputs
-
-| Input | Required | Default | Description |
-| --- | --- | --- | --- |
-| `sync-url` | yes | | The API's deploy hook URL. Keep it in a secret. |
-| `fail-on-error` | no | `true` | Set to `false` to warn instead of failing the job when the sync fails. |
-
-## Outputs
-
-| Output | Description |
-| --- | --- |
-| `added` | Endpoints added by this sync |
-| `changed` | Endpoints changed by this sync |
-| `removed` | Endpoints removed by this sync |
-
-The counts also appear in the job summary. If the hook was called less than 30 seconds earlier, the action waits and tries once more.
-
-## Several APIs
-
-Each API has its own deploy hook. Add one step per API, each with its own secret.
+Get the hook URL in Specway: open the API and click **Set up** next to Sync on push.
 
 ## License
 

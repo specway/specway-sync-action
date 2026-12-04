@@ -1,85 +1,92 @@
-name: Specway docs sync
-description: Update your Specway API docs from your OpenAPI spec after every deploy.
+name: Specway docs
+description: Check pull requests for breaking API changes and publish your OpenAPI spec to Specway docs.
 author: Specway
 branding:
   icon: book-open
   color: blue
 
 inputs:
+  spec:
+    description: >-
+      Path to your OpenAPI file. On a pull request it is checked against the published docs
+      and the changes are posted as a comment; on any other event it is published.
+    required: false
+    default: ""
+  token:
+    description: A Specway workspace key (Settings, then Team, then CLI keys). Store it as a secret.
+    required: false
+    default: ""
+  api:
+    description: Which API (its slug), when the workspace has more than one.
+    required: false
+    default: ""
+  mode:
+    description: '"auto" (check on pull requests, push otherwise), "check" or "push".'
+    required: false
+    default: auto
+  comment:
+    description: Post the check result as a pull request comment (needs pull-requests write).
+    required: false
+    default: "true"
+  fail-on-breaking:
+    description: Fail a check when the spec has a breaking change.
+    required: false
+    default: "false"
+  refuse-breaking:
+    description: On push, publish nothing and fail when the spec has a breaking change.
+    required: false
+    default: "false"
+  github-token:
+    description: Token used to write the pull request comment.
+    required: false
+    default: ${{ github.token }}
+  cli-version:
+    description: Version of the specway npm package to run.
+    required: false
+    default: "1"
   sync-url:
     description: >-
-      The API's deploy hook URL, from the API page in Specway (Sync on push, then Set up).
-      Store it as a repository secret.
-    required: true
+      v1 mode: the API's deploy hook URL. Specway re-reads the spec from the URL it was
+      imported from. Leave empty when using spec and token.
+    required: false
+    default: ""
   fail-on-error:
-    description: Fail the job when the sync fails. Set to "false" to only warn.
+    description: Fail the job when the call to Specway fails. Set to "false" to only warn.
     required: false
     default: "true"
 
 outputs:
   added:
-    description: Endpoints added by this sync.
-    value: ${{ steps.sync.outputs.added }}
+    description: Endpoints added (or that would be, for a check).
+    value: ${{ steps.specway.outputs.added }}
   changed:
-    description: Endpoints changed by this sync.
-    value: ${{ steps.sync.outputs.changed }}
+    description: Endpoints changed.
+    value: ${{ steps.specway.outputs.changed }}
   removed:
-    description: Endpoints removed by this sync.
-    value: ${{ steps.sync.outputs.removed }}
+    description: Endpoints removed.
+    value: ${{ steps.specway.outputs.removed }}
+  breaking:
+    description: Removed endpoints plus changed ones with a breaking change.
+    value: ${{ steps.specway.outputs.breaking }}
 
 runs:
   using: composite
   steps:
-    - id: sync
+    - id: specway
       shell: bash
       env:
+        SPEC: ${{ inputs.spec }}
+        SPECWAY_TOKEN: ${{ inputs.token }}
+        API: ${{ inputs.api }}
+        MODE: ${{ inputs.mode }}
+        COMMENT: ${{ inputs.comment }}
+        FAIL_ON_BREAKING: ${{ inputs.fail-on-breaking }}
+        REFUSE_BREAKING: ${{ inputs.refuse-breaking }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        CLI_VERSION: ${{ inputs.cli-version }}
         SPECWAY_SYNC_URL: ${{ inputs.sync-url }}
         FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
-      run: |
-        set -uo pipefail
-        if [ -z "${SPECWAY_SYNC_URL}" ]; then
-          echo "::error::sync-url is empty. Add the deploy hook URL as a secret and pass it in."
-          exit 1
-        fi
-        echo "::add-mask::${SPECWAY_SYNC_URL}"
-
-        body="$(mktemp)"
-        call() {
-          curl -sS -X POST -o "$body" -D "$body.headers" -w '%{http_code}' \
-            --retry 2 --retry-connrefused --max-time 120 "$SPECWAY_SYNC_URL"
-        }
-
-        status="$(call)"
-        if [ "$status" = "429" ]; then
-          wait="$(grep -i '^retry-after:' "$body.headers" | tr -dc '0-9')"
-          wait="${wait:-30}"
-          echo "Called too soon after the last sync. Waiting ${wait}s and trying once more."
-          sleep "$wait"
-          status="$(call)"
-        fi
-
-        field() { sed -n "s/.*\"$1\":\([0-9]*\).*/\1/p" "$body" | head -n1; }
-        if [ "$status" = "200" ]; then
-          added="$(field added)"; changed="$(field changed)"; removed="$(field removed)"
-          echo "added=${added:-0}" >> "$GITHUB_OUTPUT"
-          echo "changed=${changed:-0}" >> "$GITHUB_OUTPUT"
-          echo "removed=${removed:-0}" >> "$GITHUB_OUTPUT"
-          echo "Specway docs synced: ${added:-0} added, ${changed:-0} changed, ${removed:-0} removed."
-          {
-            echo "### Specway docs synced"
-            echo ""
-            echo "| Added | Changed | Removed |"
-            echo "| --- | --- | --- |"
-            echo "| ${added:-0} | ${changed:-0} | ${removed:-0} |"
-          } >> "$GITHUB_STEP_SUMMARY"
-          exit 0
-        fi
-
-        error="$(sed -n 's/.*"error":"\([^"]*\)".*/\1/p' "$body" | head -n1)"
-        message="Specway sync failed (HTTP ${status}): ${error:-no details}"
-        if [ "$FAIL_ON_ERROR" = "false" ]; then
-          echo "::warning::${message}"
-          exit 0
-        fi
-        echo "::error::${message}"
-        exit 1
+        EVENT: ${{ github.event_name }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        REPO: ${{ github.repository }}
+      run: bash "${{ github.action_path }}/run.sh"
