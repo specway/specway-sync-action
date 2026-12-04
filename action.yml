@@ -1,0 +1,85 @@
+name: Specway docs sync
+description: Update your Specway API docs from your OpenAPI spec after every deploy.
+author: Specway
+branding:
+  icon: book-open
+  color: blue
+
+inputs:
+  sync-url:
+    description: >-
+      The API's deploy hook URL, from the API page in Specway (Sync on push, then Set up).
+      Store it as a repository secret.
+    required: true
+  fail-on-error:
+    description: Fail the job when the sync fails. Set to "false" to only warn.
+    required: false
+    default: "true"
+
+outputs:
+  added:
+    description: Endpoints added by this sync.
+    value: ${{ steps.sync.outputs.added }}
+  changed:
+    description: Endpoints changed by this sync.
+    value: ${{ steps.sync.outputs.changed }}
+  removed:
+    description: Endpoints removed by this sync.
+    value: ${{ steps.sync.outputs.removed }}
+
+runs:
+  using: composite
+  steps:
+    - id: sync
+      shell: bash
+      env:
+        SPECWAY_SYNC_URL: ${{ inputs.sync-url }}
+        FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
+      run: |
+        set -uo pipefail
+        if [ -z "${SPECWAY_SYNC_URL}" ]; then
+          echo "::error::sync-url is empty. Add the deploy hook URL as a secret and pass it in."
+          exit 1
+        fi
+        echo "::add-mask::${SPECWAY_SYNC_URL}"
+
+        body="$(mktemp)"
+        call() {
+          curl -sS -X POST -o "$body" -D "$body.headers" -w '%{http_code}' \
+            --retry 2 --retry-connrefused --max-time 120 "$SPECWAY_SYNC_URL"
+        }
+
+        status="$(call)"
+        if [ "$status" = "429" ]; then
+          wait="$(grep -i '^retry-after:' "$body.headers" | tr -dc '0-9')"
+          wait="${wait:-30}"
+          echo "Called too soon after the last sync. Waiting ${wait}s and trying once more."
+          sleep "$wait"
+          status="$(call)"
+        fi
+
+        field() { sed -n "s/.*\"$1\":\([0-9]*\).*/\1/p" "$body" | head -n1; }
+        if [ "$status" = "200" ]; then
+          added="$(field added)"; changed="$(field changed)"; removed="$(field removed)"
+          echo "added=${added:-0}" >> "$GITHUB_OUTPUT"
+          echo "changed=${changed:-0}" >> "$GITHUB_OUTPUT"
+          echo "removed=${removed:-0}" >> "$GITHUB_OUTPUT"
+          echo "Specway docs synced: ${added:-0} added, ${changed:-0} changed, ${removed:-0} removed."
+          {
+            echo "### Specway docs synced"
+            echo ""
+            echo "| Added | Changed | Removed |"
+            echo "| --- | --- | --- |"
+            echo "| ${added:-0} | ${changed:-0} | ${removed:-0} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+        fi
+
+        error="$(sed -n 's/.*"error":"\([^"]*\)".*/\1/p' "$body" | head -n1)"
+        message="Specway sync failed (HTTP ${status}): ${error:-no details}"
+        if [ "$FAIL_ON_ERROR" = "false" ]; then
+          echo "::warning::${message}"
+          exit 0
+        fi
+        echo "::error::${message}"
+        exit 1
