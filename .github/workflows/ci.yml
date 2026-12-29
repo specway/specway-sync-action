@@ -23,7 +23,8 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Shell lint
-        run: shellcheck run.sh test/run.test.sh
+        # Below "warning" it flags the JavaScript in run.sh's `node -e` strings.
+        run: shellcheck --severity=warning run.sh test/run.test.sh
 
       - name: Tests
         run: bash test/run.test.sh
