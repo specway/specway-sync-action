@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Shell lint, tests and a run of the action
+    # Public repo: GitHub's runners are free here. Never the self-hosted one,
+    # which would run code from strangers' pull requests.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Shell lint
+        # Below "warning" it flags the JavaScript in run.sh's `node -e` strings.
+        run: shellcheck --severity=warning run.sh test/run.test.sh
+
+      - name: Tests
+        run: bash test/run.test.sh
+
+      # The tests call run.sh directly, so load action.yml the way users do.
+      - name: Run the action
+        id: action
+        uses: ./
+        with:
+          spec: test/openapi.yaml
+          mode: push
+          token: not-a-real-key
+        env:
+          SPECWAY_CLI: node test/specway-stub.js
+
+      - name: Its outputs reach the workflow
+        run: test "$ADDED" = 3
+        env:
+          ADDED: ${{ steps.action.outputs.added }}
